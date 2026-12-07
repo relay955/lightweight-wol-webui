@@ -1,0 +1,5 @@
+/*.tar
+/*.tar.*.partial
+/dist.config.json
+/.env
+/data/

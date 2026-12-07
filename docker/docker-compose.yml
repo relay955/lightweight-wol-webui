@@ -1,0 +1,17 @@
+name: lightweight-wol-webui
+
+services:
+  wol:
+    image: ${WOL_IMAGE:-lightweight-wol-webui:local}
+    pull_policy: never
+    restart: always
+    # Use the Linux host's network so directed broadcasts reach the LAN.
+    network_mode: host
+    environment:
+      ROCKET_ADDRESS: "0.0.0.0"
+      ROCKET_PORT: "${WOL_PORT:-25533}"
+      ROCKET_JWT: '{secret="${WOL_JWT_SECRET:?Set a JWT secret}",expiration_minutes=30,refresh_token_expiration_days=14}'
+      ROCKET_WOL: '{broadcast_ip="${WOL_BROADCAST_IP:-192.168.0.255}"}'
+      ROCKET_DATABASES: '{sqlite={url="sqlite:///app/data/app.db"}}'
+    volumes:
+      - ./data:/app/data

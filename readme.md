@@ -31,6 +31,10 @@ cd wol-webui
 
 Run the executable from the extracted directory so Rocket can find `Rocket.toml` and `static/`. On first start the server creates `app.db` and writes the generated JWT secret to `Rocket.toml`. Press `Ctrl+C` to stop it. Use a runtime system with the same architecture and a compatible libc version.
 
+### Docker deployment
+
+Build the image on Windows and deploy it to a Linux server with the [Docker deployment scripts](docker/README.md).
+
 ### Configuration
 Port number can be modified in the configuration file (Rocket.toml) if needed.
 
