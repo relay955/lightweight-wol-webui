@@ -76,7 +76,7 @@
   }
 </script>
 
-<div class="main-container">
+<div class="main-container device-page-background">
   <div class="main-content">
     <!-- 헤더 섹션 -->
     <div class="header-section">
@@ -223,28 +223,6 @@
 </div>
 
 <style lang="scss">
-  .main-container {
-    min-height: 100vh;
-    background: linear-gradient(135deg, #fafafa 0%, #f0f0f0 100%);
-    position: relative;
-
-    &::before {
-      content: '';
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      background-image: 
-        repeating-linear-gradient(0deg,
-            transparent, transparent 2px,
-            rgba(0, 0, 0, 0.015) 2px,
-            rgba(0, 0, 0, 0.015) 4px
-        );
-      pointer-events: none;
-    }
-  }
-
   .main-content {
     max-width: 1200px;
     margin: 0 auto;

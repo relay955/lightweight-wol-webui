@@ -150,7 +150,7 @@
             </button>
             <button
               type="button"
-              class="action-button cancel-button"
+              class="action-button secondary cancel-button"
               onclick={cancel}
               disabled={isSaving}
             >
@@ -246,17 +246,8 @@
     margin-top: 32px;
   }
 
-  .save-button {
+  .save-button, .cancel-button {
     flex: 1;
-  }
-
-  .cancel-button {
-    flex: 1;
-    background: var(--color-dark-gray);
-
-    &:hover:not(:disabled) {
-      background: #555555;
-    }
   }
 
   code {

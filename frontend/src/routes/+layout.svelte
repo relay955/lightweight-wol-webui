@@ -62,6 +62,13 @@
       -moz-osx-font-smoothing: grayscale;
     }
 
+    .device-page-background {
+      min-height: 100vh;
+      background:
+        repeating-linear-gradient(0deg, transparent 0 2px, rgba(0, 0, 0, 0.015) 2px 4px),
+        linear-gradient(135deg, #fafafa 0%, #f0f0f0 100%);
+    }
+
     /* 공통 Form 스타일 */
     .common-form {
       display: flex;
@@ -174,6 +181,14 @@
         opacity: 0.7;
         cursor: not-allowed;
         transform: none;
+      }
+
+      &.secondary {
+        background: var(--color-dark-gray);
+
+        &:hover:not(:disabled) {
+          background: #555555;
+        }
       }
     }
 
