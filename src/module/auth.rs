@@ -1,23 +1,32 @@
 use crate::db::token::{Token, TokenOperations};
-use crate::db::user::{User, UserOperations};
+use crate::db::user::{Role, User, UserSummary};
 use crate::db::Db;
-use crate::error::SystemError;
+use crate::error::{PredefinedApiError, SystemError};
 use crate::module::jwt::{create_jwt, verify_jwt};
 use chrono::{Duration, Utc};
-use rocket::http::{Cookie, Status, SameSite};
-use rocket::http::private::cookie::CookieBuilder;
+use rocket::http::{Cookie, Status};
 use rocket::outcome::Outcome::{Error, Success};
 use rocket::request::{FromRequest, Outcome, Request};
-use rocket::{build, State};
-use serde_json::Value;
 use uuid::Uuid;
 use crate::config::JwtConfig;
 
-pub struct AuthUser {
-    pub id: i64,
-    pub user_name: String,
-}
+pub type AuthUser = UserSummary;
 
+impl AuthUser {
+    pub fn require_admin(&self) -> Result<(), SystemError> {
+        match self.role {
+            Role::Admin => Ok(()),
+            Role::User => Err(PredefinedApiError::Forbidden.get()),
+        }
+    }
+
+    pub fn device_assignee(&self) -> Option<i64> {
+        match self.role {
+            Role::Admin => None,
+            Role::User => Some(self.id),
+        }
+    }
+}
 
 #[rocket::async_trait]
 impl<'r> FromRequest<'r> for AuthUser {
@@ -46,10 +55,11 @@ impl<'r> FromRequest<'r> for AuthUser {
         let token = access_token.unwrap();
 
         match verify_jwt(&token, &jwt_config) {
-            Ok(claims) => Success(AuthUser {
-                id: claims.sub,
-                user_name: claims.user_name,
-            }),
+            Ok(claims) => match UserSummary::get(db, claims.sub).await {
+                Ok(Some(user)) => Success(user),
+                Ok(None) => create_outcome_error(Status::Unauthorized, "User not found"),
+                Err(error) => Error((Status::InternalServerError, error.into())),
+            },
             Err(_) => {
                 // accessToken 만료시 refreshToken으로 재발급 시도
                 if let Some(refresh_token_value) = refresh_token {
@@ -75,7 +85,7 @@ async fn do_refresh(db: &Db, request: &Request<'_>,jwt_config: &JwtConfig, refre
         Ok(None) => {
             return Err(SystemError::APIError(401, 0, "Invalid refresh token".to_string()));
         }
-        Err(e) => {
+        Err(_) => {
             return Err(SystemError::APIError(500, 0, "Failed to query token".to_string()));
         }
     };
@@ -124,6 +134,7 @@ async fn do_refresh(db: &Db, request: &Request<'_>,jwt_config: &JwtConfig, refre
     Ok(AuthUser {
         id: user.id,
         user_name: user.user_name,
+        role: user.role,
     })
 }
 

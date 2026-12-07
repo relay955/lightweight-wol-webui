@@ -11,7 +11,7 @@ interface GetDeviceRes {
   mac: string;
   ip: string;
   order_num: number;
-  authkey: string;
+  authkey?: string;
   connected: boolean;
 }
 

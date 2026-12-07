@@ -1,6 +1,5 @@
 use rocket::serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
-use crate::db::user::User;
 
 #[derive(Serialize, Deserialize, Clone, sqlx::FromRow)]
 pub struct Token{
@@ -13,7 +12,7 @@ pub struct Token{
 
 #[async_trait::async_trait]
 pub trait TokenOperations {
-    async fn insert(pool: &SqlitePool, token: &Token) -> Result<(), sqlx::Error>;
+    async fn insert(pool: &SqlitePool, token: &Token) -> Result<bool, sqlx::Error>;
     async fn get_by_refresh_token(pool: &SqlitePool, refresh_token: String) -> Result<Option<Token>, sqlx::Error>;
     async fn delete(pool: &SqlitePool, id: i64) -> Result<(), sqlx::Error>;
     async fn delete_expired_by_user_id(pool: &SqlitePool, user_id: i64) -> Result<(), sqlx::Error>;
@@ -22,14 +21,17 @@ pub trait TokenOperations {
 
 #[async_trait::async_trait]
 impl TokenOperations for Token {
-    async fn insert(pool: &SqlitePool, token: &Token) -> Result<(), sqlx::Error> {
-        sqlx::query("INSERT INTO token (user_id,refresh_token, expire_at) VALUES (?, ?, ?)")
+    async fn insert(pool: &SqlitePool, token: &Token) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query(
+            "INSERT INTO token (user_id, refresh_token, expire_at)
+             SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM user WHERE id = ?1)",
+        )
             .bind(token.user_id)           
             .bind(token.refresh_token.clone())
             .bind(token.expire_at.clone())
             .execute(pool)
             .await?;
-        Ok(())
+        Ok(result.rows_affected() != 0)
     }
     
     async fn get_by_refresh_token(pool: &SqlitePool, refresh_token: String) -> Result<Option<Token>, sqlx::Error> {

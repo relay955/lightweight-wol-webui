@@ -1,11 +1,7 @@
 use rocket::serde::{json::Json, Deserialize, Serialize};
 use rocket::http::Status;
 use rocket::State;
-use serde_json::json;
-use serde_json::ser::CharEscape::CarriageReturn;
-use lazy_static::lazy_static;
 use validator::Validate;
-use std::net::UdpSocket;
 use crate::api::validate_request;
 use crate::module::auth::AuthUser;
 use crate::db::Db;
@@ -39,14 +35,15 @@ pub struct GetDeviceRes {
     pub mac: String,
     pub ip: String,   
     pub order_num: i64,
-    pub authkey: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authkey: Option<String>,
     pub connected: bool,
 }
 
 #[get("/devices")]
-pub async fn get_devices(db: &Db, agents: &State<AgentConnections>, _auth: AuthUser)
+pub async fn get_devices(db: &Db, agents: &State<AgentConnections>, auth: AuthUser)
     -> Result<Json<Vec<GetDeviceRes>>, SystemError> {
-    let devices = Device::get_all(db).await?;
+    let devices = Device::get_all(db, auth.device_assignee()).await?;
     let connected_ids = agents.connected_device_ids();
     let mut device_list = Vec::new();
     for device in devices {
@@ -56,7 +53,7 @@ pub async fn get_devices(db: &Db, agents: &State<AgentConnections>, _auth: AuthU
             mac: device.mac,
             ip: device.ip,       
             order_num: device.order_num,
-            authkey: device.authkey,
+            authkey: auth.device_assignee().is_none().then_some(device.authkey),
             connected: connected_ids.contains(&device.id),
         });
     }
@@ -64,9 +61,9 @@ pub async fn get_devices(db: &Db, agents: &State<AgentConnections>, _auth: AuthU
 }
 
 #[get("/device/<id>")]
-pub async fn get_device(db: &Db, agents: &State<AgentConnections>, _auth: AuthUser, id: i64)
+pub async fn get_device(db: &Db, agents: &State<AgentConnections>, auth: AuthUser, id: i64)
     -> Result<Json<GetDeviceRes>, SystemError> {
-    let device = Device::get(db, id).await?
+    let device = Device::get(db, id, auth.device_assignee()).await?
         .ok_or(PredefinedApiError::NotFound.get())?;
 
     let device_res = GetDeviceRes {
@@ -75,7 +72,7 @@ pub async fn get_device(db: &Db, agents: &State<AgentConnections>, _auth: AuthUs
         mac: device.mac,
         ip: device.ip,       
         order_num: device.order_num,
-        authkey: device.authkey,
+        authkey: auth.device_assignee().is_none().then_some(device.authkey),
         connected: agents.connected_device_ids().contains(&id),
     };
     
@@ -94,8 +91,9 @@ pub struct PostDeviceReq {
 }
 
 #[post("/device", data = "<req>")]
-pub async fn create_device(db: &Db, _auth: AuthUser, req: Json<PostDeviceReq>,
+pub async fn create_device(db: &Db, auth: AuthUser, req: Json<PostDeviceReq>,
 ) -> Result<Status, SystemError> {
+    auth.require_admin()?;
     validate_request(&*req)?;
 
     let max_order = Device::get_max_order_num(&db.0).await?;
@@ -114,30 +112,20 @@ pub async fn create_device(db: &Db, _auth: AuthUser, req: Json<PostDeviceReq>,
 
 
 #[put("/device", data = "<req>")]
-pub async fn update_device(db: &Db, _auth: AuthUser, req: Json<PostDeviceReq>)
+pub async fn update_device(db: &Db, auth: AuthUser, req: Json<PostDeviceReq>)
                            -> Result<Status, SystemError> {
     validate_request(&*req)?;
     
-    if req.id.is_none() {
-        return Err(PredefinedApiError::InvalidRequest.get());
+    let id = req.id.ok_or_else(|| PredefinedApiError::InvalidRequest.get())?;
+    if !Device::update(db, id, &req.name, &req.mac, &req.ip, auth.device_assignee()).await? {
+        return Err(PredefinedApiError::NotFound.get());
     }
-    
-    let mut device = Device::get(db, req.id.unwrap()).await?
-        .ok_or(PredefinedApiError::NotFound.get())?;
-
-    // 필드 업데이트
-    device.name = req.name.clone();
-    device.mac = req.mac.clone();
-    device.ip = req.ip.clone();  
-
-    // DB 업데이트
-    device.update(db).await?;
-
     Ok(Status::Ok)
 }
 
 #[delete("/device/<id>")]
-pub async fn delete_device(db: &Db, _auth: AuthUser, id: i64) -> Result<Status, SystemError> {
+pub async fn delete_device(db: &Db, auth: AuthUser, id: i64) -> Result<Status, SystemError> {
+    auth.require_admin()?;
     Device::delete(&db.0, id).await?;
     Ok(Status::Ok)
 }
@@ -150,8 +138,9 @@ pub struct MoveDeviceReq {
 }
 
 #[put("/device/move", data = "<req>")]
-pub async fn move_device(db: &Db, _auth: AuthUser,req: Json<MoveDeviceReq>,
+pub async fn move_device(db: &Db, auth: AuthUser,req: Json<MoveDeviceReq>,
 ) -> Result<Status, SystemError> {
+    auth.require_admin()?;
     let direction = match req.direction.to_lowercase().as_str() {
         "up" => MoveDirection::Up,
         "down" => MoveDirection::Down,
@@ -163,9 +152,9 @@ pub async fn move_device(db: &Db, _auth: AuthUser,req: Json<MoveDeviceReq>,
 }
 
 #[post("/device/wake/<id>")]
-pub async fn wake_device(db: &Db, wol_config: &State<WolConfig>, _auth: AuthUser, id: i64)
+pub async fn wake_device(db: &Db, wol_config: &State<WolConfig>, auth: AuthUser, id: i64)
                          -> Result<Status, SystemError> {
-    let device = Device::get(db, id).await?
+    let device = Device::get(db, id, auth.device_assignee()).await?
         .ok_or(PredefinedApiError::NotFound.get())?;
 
     send_magic_packet(&device.mac, &wol_config.broadcast_ip)?;
@@ -174,9 +163,9 @@ pub async fn wake_device(db: &Db, wol_config: &State<WolConfig>, _auth: AuthUser
 
 /// 로그인한 사용자의 장치 종료 요청을 연결된 에이전트에 전달합니다.
 #[post("/device/shutdown/<id>")]
-pub async fn shutdown_device(db: &Db, agents: &State<AgentConnections>, _auth: AuthUser, id: i64)
+pub async fn shutdown_device(db: &Db, agents: &State<AgentConnections>, auth: AuthUser, id: i64)
     -> Result<Status, SystemError> {
-    Device::get(db, id).await?.ok_or(PredefinedApiError::NotFound.get())?;
+    Device::get(db, id, auth.device_assignee()).await?.ok_or(PredefinedApiError::NotFound.get())?;
     agents.shutdown(id).await?;
     Ok(Status::Ok)
 }
@@ -184,6 +173,7 @@ pub async fn shutdown_device(db: &Db, agents: &State<AgentConnections>, _auth: A
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::user::Role;
 
     #[rocket::async_test]
     async fn device_queries_reflect_agent_connection_lifecycle() {
@@ -193,7 +183,7 @@ mod tests {
             .bind(generate_authkey()).execute(&db.0).await.unwrap();
         let agents = AgentConnections::default();
         let state = State::from(&agents);
-        let user = || AuthUser { id: 1, user_name: "test".into() };
+        let user = || AuthUser { id: 1, user_name: "test".into(), role: Role::Admin };
         assert!(!get_devices(&db, state, user()).await.unwrap().0[0].connected);
         let (registration, receiver) = agents.register(1);
         assert!(get_devices(&db, state, user()).await.unwrap().0[0].connected);
@@ -211,7 +201,7 @@ mod tests {
         sqlx::query("INSERT INTO device (name, mac, ip, order_num, authkey) VALUES ('test', '', '', 1, ?)")
             .bind(generate_authkey()).execute(&db.0).await.unwrap();
         let agents = AgentConnections::default();
-        let user = AuthUser { id: 1, user_name: "test".into() };
+        let user = AuthUser { id: 1, user_name: "test".into(), role: Role::Admin };
         let error = shutdown_device(&db, State::from(&agents), user, 1).await.unwrap_err();
         assert!(matches!(error, SystemError::APIError(503, _, message)
             if message.contains("연결되어 있지 않습니다")));

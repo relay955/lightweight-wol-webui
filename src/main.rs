@@ -71,6 +71,8 @@ fn build_rocket() -> rocket::Rocket<rocket::Build> {
         .manage(module::agent::AgentConnections::default())
         .mount("/api", routes![api::user_api::join,api::user_api::login, 
             api::user_api::profile, api::user_api::check_first_user,
+            api::user_api::get_users, api::user_api::create_user, api::user_api::delete_user,
+            api::user_api::assign_device, api::user_api::unassign_device,
             api::device_api::get_devices, api::device_api::create_device,
             api::device_api::update_device, api::device_api::delete_device,
             api::device_api::move_device, api::device_api::get_device,

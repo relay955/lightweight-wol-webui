@@ -1,34 +1,33 @@
 <script lang="ts">
   import axios from "axios";
-  import {showToastOnError, showToastOnErrorP1} from "../../util/errorParser";
+  import { showToastOnError } from "../../util/errorParser";
   import { onMount } from "svelte";
   import { toast } from "@zerodevx/svelte-toast";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
+  import { getProfile } from "../../server/user";
 
-  
-  // URL 파라미터에서 장치 ID 가져오기
-  let deviceId: string | null = $state(null);
-  let isEditMode = $state(false);
+  let deviceId = $derived(page.url.searchParams.get("id"));
+  let isEditMode = $derived(deviceId !== null);
+  let isReady = $state(false);
   let isSaving = $state(false);
   let req = $state<PostDeviceReq>({
-    id: 0, name: "", mac: "", ip: ""
-  })
-
-
-  onMount(() => {
-    const deviceId = page.url.searchParams.get("id");
-    isEditMode = deviceId != null;
-    if (isEditMode) loadDevice(deviceId!);
+    id: null, name: "", mac: "", ip: ""
   });
 
-  // 장치 정보 로딩
-  const loadDevice = showToastOnErrorP1(async (deviceId: string) => {
-    const res = await axios.get(`/device/${deviceId}`);
-    req = res.data;
-  });
+  onMount(showToastOnError(async () => {
+    if (deviceId !== null) {
+      const { data } = await axios.get<GetDeviceRes>(`/device/${deviceId}`);
+      req = { id: data.id, name: data.name, mac: data.mac, ip: data.ip };
+    } else if ((await getProfile()).role !== "admin") {
+      await goto("/main", { replaceState: true });
+      return;
+    }
+    isReady = true;
+  }));
 
   const saveDevice = showToastOnError(async () => {
+    if (!isReady || isSaving) return;
     isSaving = true;
     if (isEditMode) {
       await axios.put(`/device`, req);
@@ -70,7 +69,7 @@
               type="text"
               bind:value={req.name}
               placeholder="Enter device name"
-              disabled={isSaving}
+              disabled={!isReady || isSaving}
               required
             />
           </div>
@@ -83,7 +82,7 @@
               type="text"
               bind:value={req.mac}
               placeholder="00:11:22:33:44:55"
-              disabled={isSaving}
+              disabled={!isReady || isSaving}
               required
             />
           </div>
@@ -96,7 +95,7 @@
                 type="text"
                 bind:value={req.ip}
                 placeholder="192.168.0.1"
-                disabled={isSaving}
+                disabled={!isReady || isSaving}
             />
           </div>
 
@@ -128,7 +127,7 @@
             <button
               type="submit"
               class="action-button save-button"
-              disabled={isSaving}
+              disabled={!isReady || isSaving}
             >
               {#if isSaving}
                 <span class="spinner"></span>

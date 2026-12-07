@@ -5,8 +5,10 @@
   import {toast} from "@zerodevx/svelte-toast";
   import {goto} from "$app/navigation";
   import Cookies from "universal-cookie";
+  import { getProfile } from "../../server/user";
   
   let devices: GetDeviceRes[] = $state([]);
+  let isAdmin = $state(false);
   let isLoading = $state(true);
   let isRefreshing = false;
   let shutdownRequests: number[] = $state([]);
@@ -58,6 +60,9 @@
   }, () => shutdownRequests = shutdownRequests.filter(requestId => requestId !== id))();
 
   onMount(() => {
+    void showToastOnError(async () => {
+      isAdmin = (await getProfile()).role === "admin";
+    })();
     loadDevices();
     const interval = window.setInterval(loadDevices, 2000);
     return () => window.clearInterval(interval);
@@ -80,13 +85,18 @@
         <p class="main-subtitle">Wake-on-LAN Device Management</p>
       </div>
       <div class="header-actions">
-        <button class="add-button action-button" onclick={() => goto('/edit')}>
-          <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="12" y1="5" x2="12" y2="19"></line>
-            <line x1="5" y1="12" x2="19" y2="12"></line>
-          </svg>
-          Add Device
-        </button>
+        {#if isAdmin}
+          <button class="add-button action-button" onclick={() => goto('/edit')}>
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+            Add Device
+          </button>
+          <button class="add-button action-button" onclick={() => goto('/users')}>
+            Manage Users
+          </button>
+        {/if}
         <button class="icon-button logout" onclick={onClickLogout} aria-label="Logout">
           <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
@@ -110,13 +120,14 @@
           <rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect>
           <path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path>
         </svg>
-        <h3>No devices registered</h3>
-        <p>Add a new WOL device to get started.</p>
+        <h3>{isAdmin ? "No devices registered" : "No devices assigned"}</h3>
+        {#if isAdmin}<p>Add a new WOL device to get started.</p>{/if}
       </div>
     {:else}
       <!-- Device List -->
       <div class="devices-list">
         {#each devices as device (device.id)}
+          {@const authkey = device.authkey}
           <div class="device-card">
             <div class="device-info">
               <div class="device-icon">
@@ -139,16 +150,18 @@
                   </svg>
                   {device.mac} {device.ip !== "" ?`(${device.ip})` : ""}
                 </p>
-                <button class="device-authkey" onclick={() => copyAuthkey(device.authkey)}
-                        aria-label={`Copy auth key for ${device.name}`} title="Hover to reveal, click to copy">
-                  <span>Auth key:</span>
-                  <span class="masked-key" aria-hidden="true">
-                    {device.authkey.slice(0, Math.ceil(device.authkey.length / 2))}{'*'.repeat(
-                      Math.floor(device.authkey.length / 2)
-                    )}
-                  </span>
-                  <span class="full-key" aria-hidden="true">{device.authkey}</span>
-                </button>
+                {#if isAdmin && authkey}
+                  <button class="device-authkey" onclick={() => copyAuthkey(authkey)}
+                          aria-label={`Copy auth key for ${device.name}`} title="Hover to reveal, click to copy">
+                    <span>Auth key:</span>
+                    <span class="masked-key" aria-hidden="true">
+                      {authkey.slice(0, Math.ceil(authkey.length / 2))}{'*'.repeat(
+                        Math.floor(authkey.length / 2)
+                      )}
+                    </span>
+                    <span class="full-key" aria-hidden="true">{authkey}</span>
+                  </button>
+                {/if}
                 <div class="device-wol-actions">
                   <button class="action-button small" aria-label="Wake Device" title="Wake Device" onclick={() => wakeDevice(device.id)}>
                     WAKE UP
@@ -162,26 +175,28 @@
               </div>
             </div>
             <div class="device-actions">
-              <button
-                class="icon-button move-up-button"
-                aria-label="Move Up"
-                title="Move Up"
-                disabled={devices.indexOf(device) === 0}
-                onclick={() => moveDevice(device.id, 'up')}>
-                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="18 15 12 9 6 15"></polyline>
-                </svg>
-              </button>
-              <button
-                class="icon-button move-down-button"
-                aria-label="Move Down"
-                title="Move Down"
-                disabled={devices.indexOf(device) === devices.length - 1}
-                onclick={() => moveDevice(device.id, 'down')}>
-                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="6 9 12 15 18 9"></polyline>
-                </svg>
-              </button>
+              {#if isAdmin}
+                <button
+                  class="icon-button move-up-button"
+                  aria-label="Move Up"
+                  title="Move Up"
+                  disabled={devices.indexOf(device) === 0}
+                  onclick={() => moveDevice(device.id, 'up')}>
+                  <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="18 15 12 9 6 15"></polyline>
+                  </svg>
+                </button>
+                <button
+                  class="icon-button move-down-button"
+                  aria-label="Move Down"
+                  title="Move Down"
+                  disabled={devices.indexOf(device) === devices.length - 1}
+                  onclick={() => moveDevice(device.id, 'down')}>
+                  <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="6 9 12 15 18 9"></polyline>
+                  </svg>
+                </button>
+              {/if}
               <button class="icon-button edit-button" aria-label="Edit" title="Edit"
                       onclick={() => goto(`/edit?id=${device.id}`)}>
                 <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -189,14 +204,16 @@
                   <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
                 </svg>
               </button>
-              <button class="icon-button delete-button" aria-label="Delete" title="Delete" onclick={() => deleteDevice(device.id)}>
-                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="3 6 5 6 21 6"></polyline>
-                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-                  <line x1="10" y1="11" x2="10" y2="17"></line>
-                  <line x1="14" y1="11" x2="14" y2="17"></line>
-                </svg>
-              </button>
+              {#if isAdmin}
+                <button class="icon-button delete-button" aria-label="Delete" title="Delete" onclick={() => deleteDevice(device.id)}>
+                  <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="3 6 5 6 21 6"></polyline>
+                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                    <line x1="10" y1="11" x2="10" y2="17"></line>
+                    <line x1="14" y1="11" x2="14" y2="17"></line>
+                  </svg>
+                </button>
+              {/if}
             </div>
           </div>
         {/each}
@@ -272,6 +289,7 @@
   .header-actions {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 10px;
   }
 
@@ -494,7 +512,7 @@
     }
 
     .add-button {
-      width: 100%;
+      flex: 1 1 auto;
     }
 
     .devices-list {

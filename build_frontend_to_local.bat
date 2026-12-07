@@ -1,6 +1,6 @@
 @echo off
 set FRONTEND_DIR=frontend
-set BUILD_DIR=frontend/static
+set BUILD_DIR=frontend/build
 set DEST_DIR=static
 
 echo Frontend 디렉터리: %FRONTEND_DIR%

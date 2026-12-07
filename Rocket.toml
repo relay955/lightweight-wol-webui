@@ -5,7 +5,7 @@ port = 25533
 [default.jwt]
 # If the secret value is "generate", the system will automatically recognize it and populate the value with a randomly generated secret key.
 # Never share this key or use it duplicately. It is very dangerous from a security perspective.
-secret = "generate"
+secret = "a1c0c662819fc5681d9e36b8f2c3a73d22a3ac392e6290bb08af8779c3d58a8b"
 expiration_minutes = 30  # JWT access token
 refresh_token_expiration_days = 14  # refresh token
 

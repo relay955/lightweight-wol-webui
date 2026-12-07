@@ -24,26 +24,38 @@ pub enum MoveDirection { Up, Down }
 
 #[async_trait::async_trait]
 pub trait DeviceOperations {
-    async fn get_all(pool: &SqlitePool) -> Result<Vec<Device>, sqlx::Error>;
-    async fn get(pool: &SqlitePool, id: i64) -> Result<Option<Device>, sqlx::Error>;
+    async fn get_all(pool: &SqlitePool, assignee: Option<i64>) -> Result<Vec<Device>, sqlx::Error>;
+    async fn get(pool: &SqlitePool, id: i64, assignee: Option<i64>) -> Result<Option<Device>, sqlx::Error>;
     async fn get_max_order_num(pool: &SqlitePool) -> Result<i64, sqlx::Error>;
     async fn insert(pool: &SqlitePool, device: &Device) -> Result<Device, sqlx::Error>;
-    async fn update(&self, pool: &SqlitePool) -> Result<(), sqlx::Error>;
+    async fn update(
+        pool: &SqlitePool, id: i64, name: &str, mac: &str, ip: &str, assignee: Option<i64>,
+    ) -> Result<bool, sqlx::Error>;
     async fn delete(pool: &SqlitePool, id: i64) -> Result<(), sqlx::Error>;
     async fn move_order(pool: &SqlitePool, id: i64, direction: MoveDirection) -> Result<bool, sqlx::Error>;
 }
 
 #[async_trait::async_trait]
 impl DeviceOperations for Device {
-    async fn get_all(pool: &SqlitePool) -> Result<Vec<Device>, sqlx::Error> {
-        sqlx::query_as::<_, Device>("SELECT * FROM device ORDER BY order_num")
+    async fn get_all(pool: &SqlitePool, assignee: Option<i64>) -> Result<Vec<Device>, sqlx::Error> {
+        sqlx::query_as::<_, Device>(
+            "SELECT * FROM device WHERE (?1 IS NULL OR id IN (
+                SELECT device_id FROM user_device WHERE user_id = ?1
+             )) ORDER BY order_num",
+        )
+            .bind(assignee)
             .fetch_all(pool)
             .await
     }
 
-    async fn get(pool: &SqlitePool, id: i64) -> Result<Option<Device>, sqlx::Error> {
-        sqlx::query_as::<_, Device>("SELECT * FROM device WHERE id = ?")
+    async fn get(pool: &SqlitePool, id: i64, assignee: Option<i64>) -> Result<Option<Device>, sqlx::Error> {
+        sqlx::query_as::<_, Device>(
+            "SELECT * FROM device WHERE id = ?1 AND (?2 IS NULL OR id IN (
+                SELECT device_id FROM user_device WHERE user_id = ?2
+             ))",
+        )
             .bind(id)
+            .bind(assignee)
             .fetch_optional(pool)
             .await
     }
@@ -80,17 +92,23 @@ impl DeviceOperations for Device {
         })
     }
 
-    async fn update(&self, pool: &SqlitePool) -> Result<(), sqlx::Error> {
-        sqlx::query("UPDATE device SET name = ?, mac = ?, ip = ?, order_num = ? WHERE id = ?")
-            .bind(&self.name)
-            .bind(&self.mac)
-            .bind(&self.ip)           
-            .bind(self.order_num)
-            .bind(self.id)
+    async fn update(
+        pool: &SqlitePool, id: i64, name: &str, mac: &str, ip: &str, assignee: Option<i64>,
+    ) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query(
+            "UPDATE device SET name = ?1, mac = ?2, ip = ?3
+             WHERE id = ?4 AND (?5 IS NULL OR id IN (
+                SELECT device_id FROM user_device WHERE user_id = ?5
+             ))",
+        )
+            .bind(name)
+            .bind(mac)
+            .bind(ip)
+            .bind(id)
+            .bind(assignee)
             .execute(pool)
             .await?;
-
-        Ok(())
+        Ok(result.rows_affected() != 0)
     }
 
     async fn delete(pool: &SqlitePool, id: i64) -> Result<(), sqlx::Error> {
@@ -104,7 +122,7 @@ impl DeviceOperations for Device {
 
     async fn move_order(pool: &SqlitePool, id: i64, direction: MoveDirection) -> Result<bool, sqlx::Error> {
         // 현재 항목 조회
-        let current = match Self::get(pool, id).await? {
+        let current = match Self::get(pool, id, None).await? {
             Some(device) => device,
             None => return Ok(false),
         };
