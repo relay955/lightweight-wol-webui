@@ -1,16 +1,35 @@
 ## Lightweight WOL WebUI
-a simple windows web ui for Wake-on-LAN
+A simple Wake-on-LAN web UI for Windows and Linux.
 
 ![img.png](img.png)
 ### Features
 - Written in Rust for minimal memory usage
 - JWT-based authentication: Login session maintains with periodic connections
-- Runs web service in tray without console
+- Runs in the system tray on Windows and in the foreground on Linux
 - Simple user interface
 
 ### Execution
-Extract the uploaded zip file from releases and run the exe.
-default port is 25533(http://localhost:25533).
+On Windows, extract the release zip and run the `.exe`.
+On both platforms, the default URL is `http://localhost:25533`.
+
+### Linux build and execution
+
+On Linux, install stable Rust and Cargo, a C compiler and linker, Node.js 24. From the repository root, run:
+
+```sh
+bash release.sh
+```
+
+The script builds for the host architecture and writes `target/lightweight-wol-webui-linux-$(uname -m).tar.gz`. Copy that archive to a compatible Linux machine if needed, then extract it into a writable directory and start the server there:
+
+```sh
+mkdir -p wol-webui
+tar -xzf "target/lightweight-wol-webui-linux-$(uname -m).tar.gz" -C wol-webui
+cd wol-webui
+./lightweight-wol-webui
+```
+
+Run the executable from the extracted directory so Rocket can find `Rocket.toml` and `static/`. On first start the server creates `app.db` and writes the generated JWT secret to `Rocket.toml`. Press `Ctrl+C` to stop it. Use a runtime system with the same architecture and a compatible libc version.
 
 ### Configuration
 Port number can be modified in the configuration file (Rocket.toml) if needed.

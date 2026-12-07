@@ -7,6 +7,7 @@ mod config;
 
 #[macro_use] extern crate rocket;
 
+#[cfg(windows)]
 use std::thread;
 use std::io::Write;
 use std::fs;
@@ -15,9 +16,11 @@ use rocket::form::FromForm;
 use rocket::fs::FileServer;
 use rocket::http::Method;
 use rocket::serde::{Deserialize, Serialize};
+#[cfg(windows)]
 use rocket::tokio::runtime::Runtime;
 use rocket_cors::{AllowedOrigins, CorsOptions};
 use rocket_db_pools::Database;
+#[cfg(windows)]
 use tray_item::{IconSource, TrayItem};
 use crate::config::{CorsConfig, JwtConfig, WolConfig};
 use crate::db::{migration::migrate, Db};
@@ -92,6 +95,7 @@ fn build_rocket() -> rocket::Rocket<rocket::Build> {
         .mount("/", FileServer::from("./static"))
 }
 
+#[cfg(windows)]
 fn main() {
     let rt = Runtime::new().expect("Failed to create runtime");
 
@@ -113,4 +117,11 @@ fn main() {
     });
 
     let _ = rocket_thread.join();
+}
+
+#[cfg(not(windows))]
+#[rocket::main]
+async fn main() -> Result<(), rocket::Error> {
+    build_rocket().launch().await?;
+    Ok(())
 }
