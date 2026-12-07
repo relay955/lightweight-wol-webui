@@ -93,6 +93,13 @@ fn build_rocket() -> rocket::Rocket<rocket::Build> {
             }
             Ok(rocket)
         }))
+        .attach(AdHoc::on_liftoff("Start Scheduled Boot", |rocket| Box::pin(async move {
+            let db = rocket.state::<Db>().expect("Database is initialized");
+            let config = rocket.state::<WolConfig>().expect("WOL configuration is loaded");
+            rocket::tokio::spawn(module::scheduled_boot::run(
+                db.0.clone(), config.broadcast_ip.clone(), rocket.shutdown(),
+            ));
+        })))
         .attach(cors)
         .mount("/", FileServer::from("./static"))
 }

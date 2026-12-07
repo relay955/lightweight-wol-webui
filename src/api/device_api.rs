@@ -5,7 +5,7 @@ use validator::Validate;
 use crate::api::validate_request;
 use crate::module::auth::AuthUser;
 use crate::db::Db;
-use crate::db::device::{Device, DeviceOperations, MoveDirection, generate_authkey};
+use crate::db::device::{Device, DeviceOperations, MoveDirection, ScheduledBoot, generate_authkey};
 use crate::error::{PredefinedApiError, SystemError};
 use crate::config::WolConfig;
 use crate::module::magic_packet::send_magic_packet;
@@ -15,6 +15,9 @@ use crate::module::agent::AgentConnections;
 lazy_static::lazy_static! {
     static ref MAC_ADDRESS_REGEX: regex::Regex = regex::Regex::new(
         r"^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$"
+    ).unwrap();
+    static ref SCHEDULED_BOOT_TIME_REGEX: regex::Regex = regex::Regex::new(
+        r"\A(?:[01][0-9]|2[0-3]):[0-5][0-9]\z"
     ).unwrap();
 }
 
@@ -38,6 +41,7 @@ pub struct GetDeviceRes {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub authkey: Option<String>,
     pub connected: bool,
+    pub scheduled_boot: ScheduledBoot,
 }
 
 #[get("/devices")]
@@ -55,6 +59,7 @@ pub async fn get_devices(db: &Db, agents: &State<AgentConnections>, auth: AuthUs
             order_num: device.order_num,
             authkey: auth.device_assignee().is_none().then_some(device.authkey),
             connected: connected_ids.contains(&device.id),
+            scheduled_boot: device.scheduled_boot,
         });
     }
     Ok(Json(device_list))
@@ -74,6 +79,7 @@ pub async fn get_device(db: &Db, agents: &State<AgentConnections>, auth: AuthUse
         order_num: device.order_num,
         authkey: auth.device_assignee().is_none().then_some(device.authkey),
         connected: agents.connected_device_ids().contains(&id),
+        scheduled_boot: device.scheduled_boot,
     };
     
     Ok(Json(device_res))
@@ -87,7 +93,8 @@ pub struct PostDeviceReq {
     pub name: String,
     #[validate(custom(function = "validate_mac_address", message = "올바른 MAC 주소 형식이 아닙니다 (예: AA:BB:CC:DD:EE:FF)"))]
     pub mac: String,
-    pub ip: String, 
+    pub ip: String,
+    pub scheduled_boot: Option<ScheduledBoot>,
 }
 
 #[post("/device", data = "<req>")]
@@ -105,6 +112,7 @@ pub async fn create_device(db: &Db, auth: AuthUser, req: Json<PostDeviceReq>,
         ip: req.ip.to_string(),       
         order_num: max_order + 1,
         authkey: generate_authkey(),
+        scheduled_boot: ScheduledBoot::default(),
     };
     Device::insert(db,&device).await?;
     Ok(Status::Ok)
@@ -115,9 +123,14 @@ pub async fn create_device(db: &Db, auth: AuthUser, req: Json<PostDeviceReq>,
 pub async fn update_device(db: &Db, auth: AuthUser, req: Json<PostDeviceReq>)
                            -> Result<Status, SystemError> {
     validate_request(&*req)?;
+    if req.scheduled_boot.as_ref().is_some_and(|boot| !SCHEDULED_BOOT_TIME_REGEX.is_match(&boot.time)) {
+        return Err(SystemError::APIError(400, 0, "예약 부팅 시간은 HH:MM 형식이어야 합니다.".into()));
+    }
     
     let id = req.id.ok_or_else(|| PredefinedApiError::InvalidRequest.get())?;
-    if !Device::update(db, id, &req.name, &req.mac, &req.ip, auth.device_assignee()).await? {
+    if !Device::update(
+        db, id, &req.name, &req.mac, &req.ip, req.scheduled_boot.as_ref(), auth.device_assignee(),
+    ).await? {
         return Err(PredefinedApiError::NotFound.get());
     }
     Ok(Status::Ok)
@@ -174,6 +187,53 @@ pub async fn shutdown_device(db: &Db, agents: &State<AgentConnections>, auth: Au
 mod tests {
     use super::*;
     use crate::db::user::Role;
+
+    #[rocket::async_test]
+    async fn scheduled_boot_uses_saved_hour_and_minute_once_per_day() {
+        let db = Db(sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap());
+        crate::db::migration::migrate(&db.0).await.unwrap();
+        let agents = AgentConnections::default();
+        let user = || AuthUser { id: 1, user_name: "test".into(), role: Role::Admin };
+        let mac = "AA:BB:CC:DD:EE:FF".to_string();
+        let request = |id, scheduled_boot| Json(PostDeviceReq {
+            id,
+            name: "PC".into(),
+            mac: mac.clone(),
+            ip: String::new(),
+            scheduled_boot,
+        });
+        let schedule = |enabled, time: &str| Some(ScheduledBoot { enabled, time: time.into() });
+
+        create_device(&db, user(), request(None, None)).await.unwrap();
+        assert!(Device::claim_scheduled_boots(&db, "2026-12-07", "08:00").await.unwrap().is_empty());
+
+        let error = update_device(&db, user(), request(Some(1), schedule(true, "24:00")))
+            .await.unwrap_err();
+        assert!(matches!(error, SystemError::APIError(400, ..)));
+
+        update_device(&db, user(), request(Some(1), schedule(true, "07:30"))).await.unwrap();
+        update_device(&db, user(), request(Some(1), None)).await.unwrap();
+
+        let device = get_device(&db, State::from(&agents), user(), 1).await.unwrap().0;
+        assert!(device.scheduled_boot.enabled);
+        assert_eq!(device.scheduled_boot.time, "07:30");
+        assert!(Device::claim_scheduled_boots(&db, "2026-12-07", "07:29").await.unwrap().is_empty());
+        assert_eq!(
+            Device::claim_scheduled_boots(&db, "2026-12-07", "07:30").await.unwrap(),
+            vec![(1, mac.clone())],
+        );
+        assert!(Device::claim_scheduled_boots(&db, "2026-12-07", "07:30").await.unwrap().is_empty());
+        assert_eq!(
+            Device::claim_scheduled_boots(&db, "2026-12-08", "07:30").await.unwrap(),
+            vec![(1, mac.clone())],
+        );
+
+        update_device(&db, user(), request(Some(1), schedule(false, "07:30"))).await.unwrap();
+        let device = get_device(&db, State::from(&agents), user(), 1).await.unwrap().0;
+        assert!(!device.scheduled_boot.enabled);
+        assert_eq!(device.scheduled_boot.time, "07:30");
+        assert!(Device::claim_scheduled_boots(&db, "2026-12-09", "07:30").await.unwrap().is_empty());
+    }
 
     #[rocket::async_test]
     async fn device_queries_reflect_agent_connection_lifecycle() {

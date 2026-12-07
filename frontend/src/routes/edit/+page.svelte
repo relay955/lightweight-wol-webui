@@ -14,11 +14,13 @@
   let req = $state<PostDeviceReq>({
     id: null, name: "", mac: "", ip: ""
   });
+  let scheduledBoot = $state<ScheduledBoot>({ enabled: false, time: "08:00" });
 
   onMount(showToastOnError(async () => {
     if (deviceId !== null) {
       const { data } = await axios.get<GetDeviceRes>(`/device/${deviceId}`);
       req = { id: data.id, name: data.name, mac: data.mac, ip: data.ip };
+      scheduledBoot = data.scheduled_boot;
     } else if ((await getProfile()).role !== "admin") {
       await goto("/main", { replaceState: true });
       return;
@@ -30,7 +32,10 @@
     if (!isReady || isSaving) return;
     isSaving = true;
     if (isEditMode) {
-      await axios.put(`/device`, req);
+      await axios.put("/device", {
+        ...req,
+        scheduled_boot: { enabled: scheduledBoot.enabled, time: scheduledBoot.time || "08:00" }
+      });
       toast.push("Device has been updated.");
     } else {
       await axios.post("/device", req);
@@ -121,6 +126,28 @@
               format <code>XX:XX:XX:XX:XX:XX</code> (e.g., 00:11:22:33:44:55)
             </div>
           </div>
+
+          {#if isEditMode}
+            <fieldset class="scheduled-boot" disabled={!isReady || isSaving}>
+              <legend>Scheduled Boot</legend>
+              <label class="scheduled-boot-toggle">
+                <input type="checkbox" bind:checked={scheduledBoot.enabled} />
+                Enable scheduled boot
+              </label>
+              <div class="form-group">
+                <label for="scheduledBootTime">Daily boot time</label>
+                <input
+                  id="scheduledBootTime"
+                  type="time"
+                  bind:value={scheduledBoot.time}
+                  aria-describedby="scheduledBootTimeHint"
+                  disabled={!scheduledBoot.enabled}
+                  required
+                />
+                <small id="scheduledBootTimeHint">Uses the WOL server’s local time.</small>
+              </div>
+            </fieldset>
+          {/if}
 
           <!-- Action Buttons -->
           <div class="button-group">
@@ -237,6 +264,33 @@
     padding: 40px;
     border: 2px solid var(--color-border);
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+  }
+
+  .scheduled-boot {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-inline-size: 0;
+    margin: 0;
+    padding: 16px;
+    border: 2px solid var(--color-border);
+    border-radius: 8px;
+
+    legend {
+      padding: 0 6px;
+      font-weight: bold;
+    }
+
+    .scheduled-boot-toggle {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    small {
+      color: var(--color-dark-gray);
+      font-size: 13px;
+    }
   }
 
   /* Button Group */

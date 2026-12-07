@@ -1,3 +1,8 @@
+interface ScheduledBoot {
+  enabled: boolean;
+  time: string;
+}
+
 interface PostDeviceReq {
   id: number|null;
   name: string;
@@ -13,5 +18,6 @@ interface GetDeviceRes {
   order_num: number;
   authkey?: string;
   connected: boolean;
+  scheduled_boot: ScheduledBoot;
 }
 

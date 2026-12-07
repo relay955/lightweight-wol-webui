@@ -9,7 +9,6 @@ echo 대상 디렉터리: %DEST_DIR%
 
 REM 1) 프론트엔드 빌드 (npm)
 pushd "%FRONTEND_DIR%" || exit /b 1
-call npm.cmd ci --include=dev || (popd & exit /b 1)
 call npm.cmd run build || (popd & exit /b 1)
 popd
 

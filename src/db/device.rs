@@ -17,6 +17,40 @@ pub struct Device {
     pub ip: String,
     pub order_num: i64,
     pub authkey: String,
+    #[sqlx(flatten)]
+    pub scheduled_boot: ScheduledBoot,
+}
+
+#[derive(Serialize, Deserialize, Clone, sqlx::FromRow)]
+pub struct ScheduledBoot {
+    #[sqlx(rename = "scheduled_boot_enabled")]
+    pub enabled: bool,
+    #[sqlx(rename = "scheduled_boot_time")]
+    pub time: String,
+}
+
+impl Default for ScheduledBoot {
+    fn default() -> Self {
+        Self { enabled: false, time: "08:00".into() }
+    }
+}
+
+impl Device {
+    /** 해당 시각의 예약을 날짜별로 한 번 가져오고 실행 날짜를 기록합니다. */
+    pub async fn claim_scheduled_boots(
+        pool: &SqlitePool, date: &str, time: &str,
+    ) -> Result<Vec<(i64, String)>, sqlx::Error> {
+        sqlx::query_as(
+            "UPDATE device SET last_scheduled_boot_date = ?1
+             WHERE scheduled_boot_enabled = 1 AND scheduled_boot_time = ?2
+             AND (last_scheduled_boot_date IS NULL OR last_scheduled_boot_date < ?1)
+             RETURNING id, mac",
+        )
+        .bind(date)
+        .bind(time)
+        .fetch_all(pool)
+        .await
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +63,8 @@ pub trait DeviceOperations {
     async fn get_max_order_num(pool: &SqlitePool) -> Result<i64, sqlx::Error>;
     async fn insert(pool: &SqlitePool, device: &Device) -> Result<Device, sqlx::Error>;
     async fn update(
-        pool: &SqlitePool, id: i64, name: &str, mac: &str, ip: &str, assignee: Option<i64>,
+        pool: &SqlitePool, id: i64, name: &str, mac: &str, ip: &str,
+        scheduled_boot: Option<&ScheduledBoot>, assignee: Option<i64>,
     ) -> Result<bool, sqlx::Error>;
     async fn delete(pool: &SqlitePool, id: i64) -> Result<(), sqlx::Error>;
     async fn move_order(pool: &SqlitePool, id: i64, direction: MoveDirection) -> Result<bool, sqlx::Error>;
@@ -70,33 +105,32 @@ impl DeviceOperations for Device {
 
     async fn insert(pool: &SqlitePool, device: &Device) -> Result<Device, sqlx::Error> {
         let result = sqlx::query(
-            "INSERT INTO device (name, mac, ip, order_num, authkey) VALUES (?, ?, ?, ?, ?)"
+            "INSERT INTO device (name, mac, ip, order_num, authkey, scheduled_boot_enabled, scheduled_boot_time)
+             VALUES (?, ?, ?, ?, ?, ?, ?)"
         )
             .bind(&device.name)
             .bind(&device.mac)
             .bind(&device.ip)           
             .bind(device.order_num)
             .bind(&device.authkey)
+            .bind(device.scheduled_boot.enabled)
+            .bind(&device.scheduled_boot.time)
             .execute(pool)
             .await?;
 
         let id = result.last_insert_rowid();
 
-        Ok(Device {
-            id,
-            name: device.name.clone(),
-            mac: device.mac.clone(),
-            ip: device.ip.clone(),
-            order_num: device.order_num,
-            authkey: device.authkey.clone(),
-        })
+        Ok(Device { id, ..device.clone() })
     }
 
     async fn update(
-        pool: &SqlitePool, id: i64, name: &str, mac: &str, ip: &str, assignee: Option<i64>,
+        pool: &SqlitePool, id: i64, name: &str, mac: &str, ip: &str,
+        scheduled_boot: Option<&ScheduledBoot>, assignee: Option<i64>,
     ) -> Result<bool, sqlx::Error> {
         let result = sqlx::query(
-            "UPDATE device SET name = ?1, mac = ?2, ip = ?3
+            "UPDATE device SET name = ?1, mac = ?2, ip = ?3,
+             scheduled_boot_enabled = COALESCE(?6, scheduled_boot_enabled),
+             scheduled_boot_time = COALESCE(?7, scheduled_boot_time)
              WHERE id = ?4 AND (?5 IS NULL OR id IN (
                 SELECT device_id FROM user_device WHERE user_id = ?5
              ))",
@@ -106,6 +140,8 @@ impl DeviceOperations for Device {
             .bind(ip)
             .bind(id)
             .bind(assignee)
+            .bind(scheduled_boot.map(|boot| boot.enabled))
+            .bind(scheduled_boot.map(|boot| boot.time.as_str()))
             .execute(pool)
             .await?;
         Ok(result.rows_affected() != 0)
