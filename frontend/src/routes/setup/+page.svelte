@@ -117,4 +117,18 @@
 
 <style lang="scss">
   @import '../../globalstyles/auth';
+
+  .auth-card.wide {
+    max-width: 480px;
+  }
+
+  .icon-wrapper {
+    display: flex;
+    justify-content: center;
+    margin-bottom: 24px;
+
+    svg {
+      color: var(--color-black);
+    }
+  }
 </style>

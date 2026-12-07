@@ -5,18 +5,13 @@ use crate::{
 use rocket::{
     fairing::AdHoc,
     http::{ContentType, Cookie},
-    local::asynchronous::Client,
+    local::asynchronous::{Client, LocalResponse},
 };
 use rocket_db_pools::Database;
 use serde_json::{Value, json};
 
 async fn login_cookie(client: &Client, user_name: &str) -> Cookie<'static> {
-    let response = client
-        .post("/api/login")
-        .header(ContentType::JSON)
-        .body(json!({"user_name": user_name, "password": "test-password"}).to_string())
-        .dispatch()
-        .await;
+    let response = login_with_password(client, user_name, "test-password").await;
     assert_eq!(response.status(), Status::Ok);
     response
         .cookies()
@@ -26,12 +21,24 @@ async fn login_cookie(client: &Client, user_name: &str) -> Cookie<'static> {
         .into_owned()
 }
 
-#[rocket::async_test]
-async fn enforces_roles_and_device_assignments_on_api_requests() {
+async fn login_with_password<'a>(
+    client: &'a Client,
+    user_name: &str,
+    password: &str,
+) -> LocalResponse<'a> {
+    client
+        .post("/api/login")
+        .header(ContentType::JSON)
+        .body(json!({"user_name": user_name, "password": password}).to_string())
+        .dispatch()
+        .await
+}
+
+async fn test_client() -> Client {
     let figment = rocket::Config::figment()
         .merge(("databases.sqlite.url", "sqlite::memory:"))
         .merge(("databases.sqlite.max_connections", 1));
-    let client = Client::untracked(
+    Client::untracked(
         rocket::custom(figment)
             .manage(JwtConfig::default())
             .manage(WolConfig::default())
@@ -47,6 +54,7 @@ async fn enforces_roles_and_device_assignments_on_api_requests() {
                     join,
                     login,
                     profile,
+                    change_password,
                     get_users,
                     create_user,
                     delete_user,
@@ -64,8 +72,12 @@ async fn enforces_roles_and_device_assignments_on_api_requests() {
             ),
     )
     .await
-    .unwrap();
+    .unwrap()
+}
 
+#[rocket::async_test]
+async fn enforces_roles_and_device_assignments_on_api_requests() {
+    let client = test_client().await;
     let setup = json!({"user_name": "admin", "password": "test-password"}).to_string();
     assert_eq!(
         client
@@ -393,4 +405,97 @@ async fn enforces_roles_and_device_assignments_on_api_requests() {
         .await
         .unwrap();
     assert_eq!(token_count, 0);
+}
+
+#[rocket::async_test]
+async fn password_change_requires_authentication_and_only_updates_the_signed_in_account() {
+    let client = test_client().await;
+    let setup = json!({"user_name": "admin", "password": "test-password"});
+    assert_eq!(
+        client
+            .post("/api/join")
+            .json(&setup)
+            .dispatch()
+            .await
+            .status(),
+        Status::Ok
+    );
+    let admin = login_cookie(&client, "admin").await;
+    let account = json!({"user_name": "member", "password": "test-password", "role": "user"});
+    assert_eq!(
+        client
+            .post("/api/users")
+            .cookie(admin.clone())
+            .json(&account)
+            .dispatch()
+            .await
+            .status(),
+        Status::Created
+    );
+    let member = login_cookie(&client, "member").await;
+
+    let change = |current_password, new_password| {
+        client.put("/api/profile/password").json(&json!({
+            "current_password": current_password,
+            "new_password": new_password
+        }))
+    };
+    assert_eq!(
+        change("test-password", "member-password")
+            .dispatch()
+            .await
+            .status(),
+        Status::Unauthorized
+    );
+    assert_eq!(
+        change("wrong-password", "member-password")
+            .cookie(member.clone())
+            .dispatch()
+            .await
+            .status(),
+        Status::UnprocessableEntity
+    );
+    assert_eq!(
+        change("test-password", "short")
+            .cookie(member.clone())
+            .dispatch()
+            .await
+            .status(),
+        Status::BadRequest
+    );
+    assert_eq!(
+        change("test-password", "member-password")
+            .cookie(member)
+            .dispatch()
+            .await
+            .status(),
+        Status::NoContent
+    );
+    assert_eq!(
+        login_with_password(&client, "member", "test-password")
+            .await
+            .status(),
+        Status::UnprocessableEntity
+    );
+    assert_eq!(
+        login_with_password(&client, "member", "member-password")
+            .await
+            .status(),
+        Status::Ok
+    );
+
+    assert_eq!(
+        change("test-password", "admin-password")
+            .cookie(admin)
+            .dispatch()
+            .await
+            .status(),
+        Status::NoContent
+    );
+    assert_eq!(
+        login_with_password(&client, "admin", "admin-password")
+            .await
+            .status(),
+        Status::Ok
+    );
 }

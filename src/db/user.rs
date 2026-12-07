@@ -70,6 +70,22 @@ impl User {
             .await
     }
 
+    /** 확인한 해시가 그대로일 때만 새 비밀번호 해시를 저장합니다. */
+    pub async fn update_password(
+        pool: &SqlitePool,
+        id: i64,
+        current_hash: &str,
+        new_hash: &str,
+    ) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query("UPDATE user SET password = ? WHERE id = ? AND password = ?")
+            .bind(new_hash)
+            .bind(id)
+            .bind(current_hash)
+            .execute(pool)
+            .await?;
+        Ok(result.rows_affected() != 0)
+    }
+
     pub async fn delete(pool: &SqlitePool, id: i64, admin_id: i64) -> Result<bool, sqlx::Error> {
         let mut transaction = pool.begin().await?;
         let deleted = sqlx::query(

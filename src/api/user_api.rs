@@ -55,6 +55,14 @@ fn hash_password(password: &str) -> Result<String, SystemError> {
         .to_string())
 }
 
+/** 저장된 해시로 입력한 비밀번호를 확인합니다. */
+fn verify_password(password: &str, hash: &str, mismatch: &str) -> Result<(), SystemError> {
+    let parsed_hash = argon2::PasswordHash::new(hash)?;
+    Argon2::default()
+        .verify_password(password.as_bytes(), &parsed_hash)
+        .map_err(|_| SystemError::APIError(422, 0, mismatch.into()))
+}
+
 #[derive(Deserialize)]
 #[serde(crate = "rocket::serde")]
 pub struct LoginReq {
@@ -75,14 +83,11 @@ pub async fn login(
         .ok_or(PredefinedApiError::NotFound.get())?;
 
     // 비밀번호 검증
-    let argon2 = Argon2::default();
-    let parsed_hash = argon2::PasswordHash::new(&user.password)?;
-
-    argon2
-        .verify_password(request.password.as_bytes(), &parsed_hash)
-        .map_err(|_| {
-            SystemError::APIError(422, 0, "Username or password does not match".to_string())
-        })?;
+    verify_password(
+        &request.password,
+        &user.password,
+        "Username or password does not match",
+    )?;
 
     // JWT 토큰 생성
     let access_token = create_jwt(&user, &jwt_config)?;
@@ -110,6 +115,47 @@ pub async fn login(
 #[get("/profile")]
 pub fn profile(auth: AuthUser) -> Json<UserSummary> {
     Json(auth)
+}
+
+#[derive(Deserialize)]
+pub struct ChangePasswordReq {
+    current_password: String,
+    new_password: String,
+}
+
+/** 로그인한 사용자의 현재 비밀번호를 확인한 뒤 새 비밀번호를 저장합니다. */
+#[put("/profile/password", format = "json", data = "<request>")]
+pub async fn change_password(
+    db: &Db,
+    auth: AuthUser,
+    request: Json<ChangePasswordReq>,
+) -> Result<Status, SystemError> {
+    if request.new_password.chars().count() < 8 {
+        return Err(SystemError::APIError(
+            400,
+            0,
+            "New password must be at least 8 characters".into(),
+        ));
+    }
+
+    let user = User::get(db, auth.id)
+        .await?
+        .ok_or_else(|| PredefinedApiError::NotFound.get())?;
+    verify_password(
+        &request.current_password,
+        &user.password,
+        "Current password does not match",
+    )?;
+
+    let hash = hash_password(&request.new_password)?;
+    if !User::update_password(db, user.id, &user.password, &hash).await? {
+        return Err(SystemError::APIError(
+            409,
+            0,
+            "Password changed. Try again with your current password".into(),
+        ));
+    }
+    Ok(Status::NoContent)
 }
 
 #[derive(Serialize)]

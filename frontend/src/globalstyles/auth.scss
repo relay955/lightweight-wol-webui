@@ -51,21 +51,6 @@
     background: var(--color-black);
     border-radius: 0 0 4px 4px;
   }
-
-  &.wide {
-    max-width: 480px;
-  }
-}
-
-/* 아이콘 래퍼 */
-.icon-wrapper {
-  display: flex;
-  justify-content: center;
-  margin-bottom: 24px;
-
-  svg {
-    color: var(--color-black);
-  }
 }
 
 /* 타이틀 스타일 */
