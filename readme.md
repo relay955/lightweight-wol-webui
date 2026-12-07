@@ -14,7 +14,7 @@ On both platforms, the default URL is `http://localhost:25533`.
 
 ### Linux build and execution
 
-On Linux, install stable Rust and Cargo, a C compiler and linker, Node.js 24. From the repository root, run:
+On Linux, install stable Rust and Cargo, a C compiler and linker, and Node.js 24 with npm. From the repository root, run:
 
 ```sh
 bash release.sh

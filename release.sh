@@ -15,8 +15,8 @@ trap 'rm -rf -- "$staging_dir"' EXIT
 
 (
     cd frontend
-    pnpm install --frozen-lockfile --prod=false
-    WOL_FRONTEND_OUTPUT_DIR="$staging_dir/static" pnpm build
+    npm ci --include=dev
+    WOL_FRONTEND_OUTPUT_DIR="$staging_dir/static" npm run build
 )
 test -f "$staging_dir/static/index.html"
 
